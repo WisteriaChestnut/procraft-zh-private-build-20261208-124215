@@ -1,0 +1,54 @@
+name: Build ProCraft Chinese
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch exact upstream source
+        uses: actions/checkout@v4
+        with:
+          repository: bearcraft-studios/procraft
+          ref: d0deeb149efca4d461db7f01ace4309ca076d9c1
+          path: upstream
+          persist-credentials: false
+      - name: Verify and apply Chinese UI patch
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Expand-Archive './ProCraft-zh-CN-20261205.1.zip' -DestinationPath "$env:RUNNER_TEMP/zh"
+          $p = @(Get-ChildItem "$env:RUNNER_TEMP/zh" -Recurse -File -Filter 'procraft-zh-CN.patch')
+          if ($p.Count -ne 1 -or (Get-FileHash $p[0].FullName).Hash -ne 'AA408EE15F747D0778F7453F7F8259894E2B6B8AAA9412D908281A3F06741DFF') { throw 'Patch missing or different from the reviewed patch' }
+          git -C upstream apply --check $p[0].FullName
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git -C upstream apply $p[0].FullName
+      - name: Compile on hosted Windows runner
+        working-directory: upstream
+        env:
+          PROCRAFT_APP_VERSION: '0.0.8-beta-nightly.20261205.1'
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: '-C target-feature=+crt-static'
+          CARGO_INCREMENTAL: '0'
+        run: |
+          rustup toolchain install 1.99.0-x86_64-pc-windows-msvc --profile minimal
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo +1.99.0-x86_64-pc-windows-msvc build --release --locked -p procraft-desktop --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory '../artifact' | Out-Null
+          Copy-Item target/x86_64-pc-windows-msvc/release/procraft.exe '../artifact/ProCraft-zh-CN.exe'
+          Copy-Item LICENSE-MIT,LICENSE-APACHE,NOTICE,ATTRIBUTION.md '../artifact/'
+          Get-FileHash '../artifact/ProCraft-zh-CN.exe' | Format-List
+      - name: Downloadable executable (uses DLLs in your existing installation)
+        uses: actions/upload-artifact@v4
+        with:
+          name: ProCraft-zh-CN-windows-x64
+          path: artifact/
+          if-no-files-found: error
+          retention-days: 7
